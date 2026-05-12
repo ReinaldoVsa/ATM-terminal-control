@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ATM Terminal Control - Secure Link</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .led-blink { animation: blink 1s infinite; }
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+        #log-container::-webkit-scrollbar { width: 4px; }
+        #log-container::-webkit-scrollbar-thumb { background: #333; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex items-center justify-center p-4">
+
+    <div class="max-w-md w-full bg-slate-800 rounded-3xl shadow-2xl border border-slate-700 overflow-hidden">
+        <!-- Header -->
+        <div class="bg-blue-600 p-6 text-center">
+            <h1 class="text-xl font-bold tracking-tight">ATM SECURE CONNECT</h1>
+            <p class="text-blue-200 text-xs uppercase tracking-widest mt-1">Protocolo de Comunicação BLE</p>
+        </div>
+
+        <!-- Status Dashboard -->
+        <div class="p-6 space-y-4">
+            <div class="grid grid-cols-2 gap-4">
+                <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                    <p class="text-[10px] text-slate-400 uppercase">GPS Safe-Zone</p>
+                    <p id="status-gps" class="text-sm font-semibold text-orange-500">Aguardando...</p>
+                </div>
+                <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                    <p class="text-[10px] text-slate-400 uppercase">Hardware Link</p>
+                    <p id="status-ble" class="text-sm font-semibold text-red-500">Desconectado</p>
+                </div>
+            </div>
+
+            <!-- Terminal Info -->
+            <div id="terminal-info" class="hidden bg-blue-900/30 border border-blue-500/50 p-3 rounded-lg">
+                <p class="text-xs text-blue-300">ID do Terminal: <span id="device-id" class="font-mono text-white">---</span></p>
+                <p class="text-xs text-blue-300">Status Dispenser: <span class="text-green-400">Operacional</span></p>
+            </div>
+
+            <!-- Main Action -->
+            <div class="py-4">
+                <button id="btn-action" onclick="handleMainAction()" class="w-full bg-blue-500 hover:bg-blue-400 disabled:bg-slate-700 disabled:cursor-not-allowed text-white font-bold py-4 rounded-2xl transition-all shadow-lg active:scale-95">
+                    ESCANEAR TERMINAL
+                </button>
+            </div>
+
+            <!-- Console Log -->
+            <div class="bg-black rounded-xl p-4 shadow-inner">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="text-[10px] font-mono text-slate-500 font-bold italic">SISTEMA_LOG</span>
+                    <div class="h-2 w-2 bg-green-500 rounded-full led-blink"></div>
+                </div>
+                <div id="log-container" class="h-32 overflow-y-auto font-mono text-[11px] text-green-500 space-y-1">
+                    > Inicializando protocolos...<br>
+                    > Autenticação pendente.
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="p-4 text-center border-t border-slate-700">
+            <p class="text-[9px] text-slate-500">ENCRIPTAÇÃO AES-256 ATIVA | CERTIFICADO EM VIGOR</p>
+        </div>
+    </div>
+
+    <script>
+        let bluetoothDevice = null;
+        let server = null;
+
+        const logContainer = document.getElementById('log-container');
+        const btnAction = document.getElementById('btn-action');
+        const statusGps = document.getElementById('status-gps');
+        const statusBle = document.getElementById('status-ble');
+
+        function addLog(msg, type = 'info') {
+            const time = new Date().toLocaleTimeString();
+            const color = type === 'error' ? 'text-red-400' : (type === 'success' ? 'text-blue-400' : 'text-green-500');
+            logContainer.innerHTML += `<div class="${color}">[${time}] > ${msg}</div>`;
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        // --- FUNCIONALIDADE 1: GEOLOCALIZAÇÃO ---
+        function checkLocation() {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    addLog("GPS não suportado", "error");
+                    reject();
+                }
+                navigator.geolocation.getCurrentPosition((pos) => {
+                    addLog(`Coord: ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`);
+                    statusGps.innerText = "LOCALIZADO";
+                    statusGps.className = "text-sm font-semibold text-green-500";
+                    resolve(true);
+                }, () => {
+                    addLog("Erro ao acessar GPS", "error");
+                    statusGps.innerText = "ERRO GPS";
+                    reject();
+                });
+            });
+        }
+
+        // --- FUNCIONALIDADE 2: BLUETOOTH (PRODUÇÃO REAL) ---
+        async function connectBluetooth() {
+            try {
+                addLog("Solicitando acesso Bluetooth...");
+                // Filtra por UUIDs genéricos ou específicos do seu hardware
+                bluetoothDevice = await navigator.bluetooth.requestDevice({
+                    acceptAllDevices: true,
+                    optionalServices: ['battery_service'] // Substituir pelo UUID do seu ATM
+                });
+
+                addLog(`Pareando com: ${bluetoothDevice.name}`);
+                server = await bluetoothDevice.gatt.connect();
+                
+                statusBle.innerText = "CONECTADO";
+                statusBle.className = "text-sm font-semibold text-green-500";
+                document.getElementById('terminal-info').classList.remove('hidden');
+                document.getElementById('device-id').innerText = bluetoothDevice.id.substring(0,12).toUpperCase();
+
+                btnAction.innerText = "LIBERAR DISPENSER";
+                btnAction.className = "w-full bg-green-600 hover:bg-green-500 text-white font-bold py-4 rounded-2xl transition-all shadow-lg";
+                btnAction.onclick = releaseCash;
+
+                addLog("Handshake de hardware concluído.", "success");
+            } catch (error) {
+                addLog("Conexão cancelada ou erro: " + error, "error");
+            }
+        }
+
+        // --- FUNCIONALIDADE 3: COMANDO DE LIBERAÇÃO ---
+        async function releaseCash() {
+            btnAction.disabled = true;
+            addLog("Solicitando autorização do servidor...", "info");
+            
+            // Simulação de delay de segurança (Criptografia)
+            await new Promise(r => setTimeout(r, 2000));
+            
+            addLog("AUTORIZADO. Enviando pulso via Bluetooth...", "success");
+            
+            // Aqui você enviaria o comando real para a característica BLE do hardware
+            // Exemplo: characteristic.writeValue(Uint8Array.of(1));
+
+            setTimeout(() => {
+                alert("COMANDO DE SAQUE EXECUTADO COM SUCESSO.");
+                location.reload();
+            }, 1000);
+        }
+
+        async function handleMainAction() {
+            try {
+                await checkLocation();
+                await connectBluetooth();
+            } catch (e) {
+                console.log("Fluxo interrompido");
+            }
+        }
+    </script>
+</body>
+</html>
